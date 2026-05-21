@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Photo Booth · View</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Playfair+Display:ital,wght@0,600;0,700;1,600;1,700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+  <script src="config.js"></script>
+</head>
+<body>
+
+  <div class="screen view-screen">
+    <button class="icon-btn home-btn" onclick="goHome()" aria-label="Home">🏠</button>
+
+    <div class="view-stage">
+      <img class="view-photo" id="photoImg" alt="Photo">
+
+      <div class="upload-pending hidden" id="uploadStatus">
+        <span class="spinner"></span>
+        <span id="uploadLabel">Uploading…</span>
+      </div>
+
+      <div class="view-nav prev">
+        <button class="icon-btn" id="prevBtn" aria-label="Previous">‹</button>
+      </div>
+      <div class="view-nav next">
+        <button class="icon-btn" id="nextBtn" aria-label="Next">›</button>
+      </div>
+    </div>
+
+    <div class="view-actions">
+      <button class="view-action" id="shareBtn">
+        <span class="ico">📤</span>
+        <span>Share</span>
+      </button>
+      <button class="view-action delete" id="deleteBtn">
+        <span class="ico">🗑</span>
+        <span>Delete</span>
+      </button>
+      <button class="view-action" onclick="goCamera()">
+        <span class="ico">📸</span>
+        <span>New</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Share modal -->
+  <div class="modal-backdrop" id="shareModal">
+    <div class="modal">
+      <h2>Take it with you</h2>
+      <p>Scan with your phone camera to save the photo.</p>
+      <div class="qr-canvas" id="qrCanvas">
+        <div class="spinner" style="margin: 80px;"></div>
+      </div>
+      <p id="shareHint" style="font-size: 13px;">Waiting for upload to finish…</p>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" id="closeShareBtn">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="footer-credit">Made by Gaspard using Claude</div>
+
+  <!-- Delete confirm modal -->
+  <div class="modal-backdrop" id="deleteModal">
+    <div class="modal">
+      <h2 style="color: var(--danger);">Delete this photo?</h2>
+      <p>It will be removed from the gallery. This can't be undone.</p>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" id="cancelDeleteBtn">Cancel</button>
+        <button class="btn btn-danger" id="confirmDeleteBtn">Delete</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="assets/qrcode.min.js"></script>
+  <script src="app.js"></script>
+  <script>
+    let photos = [];   // ordered list (newest first)
+    let index = -1;    // index of currently shown photo within `photos`
+    let pollHandle = null;
+    const inFlightUploads = new Set(); // photo ids currently being uploaded from this page
+
+    async function loadAll(targetId) {
+      photos = await Photos.list();
+      index = photos.findIndex(p => p.id === targetId);
+      if (index === -1) {
+        // Photo was deleted — fall back to first available or home.
+        if (!photos.length) return goHome();
+        index = 0;
+      }
+      renderCurrent();
+    }
+
+    function renderCurrent() {
+      const p = photos[index];
+      const img = document.getElementById('photoImg');
+      // Prefer local blob (instant) over cloud URL.
+      if (img.src.startsWith('blob:')) URL.revokeObjectURL(img.src);
+      img.src = URL.createObjectURL(p.blob);
+
+      document.getElementById('prevBtn').disabled = (index >= photos.length - 1);
+      document.getElementById('nextBtn').disabled = (index <= 0);
+
+      updateUploadStatus(p);
+
+      // If this photo hasn't been uploaded yet, kick it off now. Doing it here (on the
+      // page that's actually visible) avoids the in-flight fetch getting cancelled by
+      // navigation away from camera.html.
+      if ((p.uploadState === 'pending' || p.uploadState === 'failed') && !inFlightUploads.has(p.id)) {
+        inFlightUploads.add(p.id);
+        retryUpload(p.id)
+          .catch(err => console.error('Upload failed', err))
+          .finally(async () => {
+            inFlightUploads.delete(p.id);
+            const fresh = await Photos.get(p.id);
+            // Only update the visible UI if the user is still looking at this photo
+            if (photos[index] && photos[index].id === p.id) {
+              photos[index] = fresh;
+              updateUploadStatus(fresh);
+            }
+          });
+      }
+    }
+
+    function updateUploadStatus(p) {
+      const el = document.getElementById('uploadStatus');
+      const label = document.getElementById('uploadLabel');
+      if (p.uploadState === 'done') {
+        el.classList.add('hidden');
+      } else if (p.uploadState === 'failed') {
+        el.classList.remove('hidden');
+        el.innerHTML = '<span style="color: var(--danger);">⚠</span> <span>Upload failed — Share to retry</span>';
+      } else {
+        el.classList.remove('hidden');
+        el.innerHTML = '<span class="spinner"></span> <span>Uploading…</span>';
+      }
+    }
+
+    // ---------- Navigation ----------
+    function nav(delta) {
+      const newIndex = index + delta;
+      if (newIndex < 0 || newIndex >= photos.length) return;
+      index = newIndex;
+      renderCurrent();
+    }
+
+    document.getElementById('prevBtn').addEventListener('click', () => nav(+1)); // older
+    document.getElementById('nextBtn').addEventListener('click', () => nav(-1)); // newer
+
+    document.addEventListener('keydown', e => {
+      if (e.key === 'ArrowLeft') nav(+1);
+      if (e.key === 'ArrowRight') nav(-1);
+      if (e.key === 'Escape') closeAllModals();
+    });
+
+    // ---------- Share ----------
+    document.getElementById('shareBtn').addEventListener('click', async () => {
+      const modal = document.getElementById('shareModal');
+      modal.classList.add('visible');
+      pollAndRenderQr();
+    });
+
+    async function pollAndRenderQr() {
+      const qrHost = document.getElementById('qrCanvas');
+      const hint = document.getElementById('shareHint');
+      const id = photos[index].id;
+
+      // Show spinner while waiting
+      qrHost.innerHTML = '<div class="spinner" style="margin: 80px;"></div>';
+      hint.textContent = 'Waiting for upload to finish…';
+
+      // Re-check every 600ms
+      const tick = async () => {
+        const fresh = await Photos.get(id);
+        if (fresh.uploadState === 'done' && fresh.cloudUrl) {
+          const landing = buildPhotoLandingUrl(fresh.cloudUrl);
+          renderQrInto(qrHost, landing, 280);
+          hint.innerHTML = 'Open your phone camera and point it at the code.';
+          // Also reflect on the upload pill
+          updateUploadStatus(fresh);
+          return;
+        }
+        if (fresh.uploadState === 'failed') {
+          hint.innerHTML = 'Upload failed. <a href="#" id="retryLink" style="color: var(--gold);">Retry</a>';
+          document.getElementById('retryLink').addEventListener('click', async e => {
+            e.preventDefault();
+            try {
+              await retryUpload(id);
+              pollAndRenderQr();
+            } catch (err) {
+              hint.textContent = 'Retry failed — check WiFi.';
+            }
+          });
+          return;
+        }
+        pollHandle = setTimeout(tick, 600);
+      };
+      tick();
+    }
+
+    document.getElementById('closeShareBtn').addEventListener('click', closeAllModals);
+
+    // ---------- Delete ----------
+    document.getElementById('deleteBtn').addEventListener('click', () => {
+      document.getElementById('deleteModal').classList.add('visible');
+    });
+    document.getElementById('cancelDeleteBtn').addEventListener('click', closeAllModals);
+    document.getElementById('confirmDeleteBtn').addEventListener('click', async () => {
+      const id = photos[index].id;
+      await Photos.softDelete(id);
+      closeAllModals();
+      photos = await Photos.list();
+      if (!photos.length) return goHome();
+      // Adjust index — stay at same slot if possible
+      if (index >= photos.length) index = photos.length - 1;
+      renderCurrent();
+    });
+
+    function closeAllModals() {
+      document.getElementById('shareModal').classList.remove('visible');
+      document.getElementById('deleteModal').classList.remove('visible');
+      if (pollHandle) { clearTimeout(pollHandle); pollHandle = null; }
+    }
+
+    // ---------- Bootstrap ----------
+    const targetId = getQueryParam('id');
+    if (!targetId) goHome();
+    else loadAll(targetId);
+    requestWakeLock();
+  </script>
+</body>
+</html>
