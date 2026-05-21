@@ -82,6 +82,7 @@
     let photos = [];   // ordered list (newest first)
     let index = -1;    // index of currently shown photo within `photos`
     let pollHandle = null;
+    const inFlightUploads = new Set(); // photo ids currently being uploaded from this page
 
     async function loadAll(targetId) {
       photos = await Photos.list();
@@ -105,6 +106,24 @@
       document.getElementById('nextBtn').disabled = (index <= 0);
 
       updateUploadStatus(p);
+
+      // If this photo hasn't been uploaded yet, kick it off now. Doing it here (on the
+      // page that's actually visible) avoids the in-flight fetch getting cancelled by
+      // navigation away from camera.html.
+      if ((p.uploadState === 'pending' || p.uploadState === 'failed') && !inFlightUploads.has(p.id)) {
+        inFlightUploads.add(p.id);
+        retryUpload(p.id)
+          .catch(err => console.error('Upload failed', err))
+          .finally(async () => {
+            inFlightUploads.delete(p.id);
+            const fresh = await Photos.get(p.id);
+            // Only update the visible UI if the user is still looking at this photo
+            if (photos[index] && photos[index].id === p.id) {
+              photos[index] = fresh;
+              updateUploadStatus(fresh);
+            }
+          });
+      }
     }
 
     function updateUploadStatus(p) {
