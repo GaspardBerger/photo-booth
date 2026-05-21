@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Your Photo</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Playfair+Display:ital,wght@0,600;0,700;1,600;1,700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+  <script src="config.js"></script>
+</head>
+<body class="guest allow-portrait">
+
+  <div class="screen guest-screen" style="position: relative; height: auto; min-height: 100vh; justify-content: flex-start;">
+    <h1 class="guest-title" id="guestTitle">Birthday Photo Booth</h1>
+
+    <img class="guest-photo" id="photo" alt="Your photo">
+
+    <a class="btn btn-primary" id="saveLink" download="photo-booth.jpg" href="#">
+      📥 Save to Photos
+    </a>
+
+    <p class="guest-hint">
+      On iPhone: tap and hold the photo above, then choose <b>Save to Photos</b>.<br>
+      On Android: tap the button to download.
+    </p>
+
+    <p class="guest-hint" style="opacity: 0.5; margin-top: auto;" id="footerTitle">
+      Birthday Photo Booth
+    </p>
+  </div>
+
+  <script>
+    document.getElementById('guestTitle').textContent = window.CONFIG.appTitle;
+    document.getElementById('footerTitle').textContent = window.CONFIG.appTitle;
+
+    const url = new URLSearchParams(window.location.search).get('url');
+    if (!url) {
+      document.body.innerHTML = '<div class="screen"><p class="guest-hint">No photo specified.</p></div>';
+    } else {
+      const img = document.getElementById('photo');
+      img.src = url;
+      const link = document.getElementById('saveLink');
+      link.href = url;
+      // Use a friendlier filename
+      const stamp = new Date().toISOString().slice(0,10);
+      link.download = `photo-booth-${stamp}.jpg`;
+    }
+  </script>
+</body>
+</html>

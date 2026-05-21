@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Photo Booth · Camera</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Playfair+Display:ital,wght@0,600;0,700;1,600;1,700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+  <script src="config.js"></script>
+</head>
+<body>
+
+  <div class="screen camera-screen">
+    <button class="icon-btn home-btn" onclick="goHome()" aria-label="Home">🏠</button>
+
+    <video id="video" autoplay playsinline muted webkit-playsinline></video>
+
+    <div class="countdown hidden" id="countdown">
+      <div class="countdown-number" id="countdownNum">5</div>
+    </div>
+
+    <div class="flash" id="flash"></div>
+
+    <div class="camera-controls" id="controls">
+      <div class="chip-group" role="group" aria-label="Photo style">
+        <button class="chip active" data-style="single">Single</button>
+        <button class="chip" data-style="strip">Strip of 3</button>
+      </div>
+
+      <button class="btn-circle" id="shutter" aria-label="Take picture"></button>
+
+      <div class="chip-group" role="group" aria-label="Frame toggle">
+        <button class="chip active" data-frame="on">Frame · On</button>
+        <button class="chip" data-frame="off">Frame · Off</button>
+      </div>
+    </div>
+
+    <!-- Post-capture review -->
+    <div class="review" id="review">
+      <img class="review-photo" id="reviewImg" alt="Just-captured photo">
+      <div class="review-actions">
+        <button class="btn btn-primary" id="saveBtn">✓ Save</button>
+        <button class="btn btn-danger" id="discardBtn">✕ Retake</button>
+        <p class="review-hint" id="autoHint">Auto-saves in 8s</p>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+  <script>
+    // ---------- State ----------
+    let stream = null;
+    let photoStyle = 'single';     // 'single' or 'strip'
+    let useFrame = true;
+    let busy = false;
+    let lastCapturedBlob = null;
+    let lastCapturedThumb = null;
+    let autoSaveTimer = null;
+
+    // ---------- Camera setup ----------
+    async function startCamera() {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'user', width: { ideal: 1920 }, height: { ideal: 1080 } },
+          audio: false
+        });
+        document.getElementById('video').srcObject = stream;
+      } catch (err) {
+        alert('Camera access blocked. Please allow camera permission in Safari Settings and reload.');
+        console.error(err);
+      }
+    }
+
+    // ---------- Toggle handlers ----------
+    document.querySelectorAll('[data-style]').forEach(chip => {
+      chip.addEventListener('click', () => {
+        if (busy) return;
+        document.querySelectorAll('[data-style]').forEach(c => c.classList.remove('active'));
+        chip.classList.add('active');
+        photoStyle = chip.dataset.style;
+      });
+    });
+
+    document.querySelectorAll('[data-frame]').forEach(chip => {
+      chip.addEventListener('click', () => {
+        if (busy) return;
+        document.querySelectorAll('[data-frame]').forEach(c => c.classList.remove('active'));
+        chip.classList.add('active');
+        useFrame = chip.dataset.frame === 'on';
+      });
+    });
+
+    // ---------- Capture one frame from the video ----------
+    function captureFrame() {
+      const video = document.getElementById('video');
+      const w = video.videoWidth;
+      const h = video.videoHeight;
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      const ctx = c.getContext('2d');
+      // Un-mirror: the preview is mirrored for UX, but we save un-mirrored.
+      ctx.translate(w, 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(video, 0, 0, w, h);
+      return c;
+    }
+
+    function fireFlash() {
+      const f = document.getElementById('flash');
+      f.classList.remove('fire');
+      void f.offsetWidth; // restart animation
+      f.classList.add('fire');
+    }
+
+    function showCountdown(n) {
+      const cd = document.getElementById('countdown');
+      const num = document.getElementById('countdownNum');
+      cd.classList.remove('hidden');
+      num.textContent = n;
+      // Restart animation
+      num.style.animation = 'none';
+      void num.offsetWidth;
+      num.style.animation = '';
+    }
+
+    function hideCountdown() {
+      document.getElementById('countdown').classList.add('hidden');
+    }
+
+    async function runCountdown(seconds = 5) {
+      for (let i = seconds; i >= 1; i--) {
+        showCountdown(i);
+        beep(i === 1 ? 1320 : 880, 100, 0.05);
+        await sleep(1000);
+      }
+      hideCountdown();
+    }
+
+    function sleep(ms) {
+      return new Promise(r => setTimeout(r, ms));
+    }
+
+    // ---------- Capture flow ----------
+    async function doCapture() {
+      if (busy) return;
+      busy = true;
+      document.getElementById('shutter').disabled = true;
+
+      const shots = photoStyle === 'strip' ? 3 : 1;
+      const captures = [];
+
+      for (let i = 0; i < shots; i++) {
+        await runCountdown(5);
+        fireFlash();
+        shutterClick();
+        await sleep(80); // let the flash show before capture
+        captures.push(captureFrame());
+        if (i < shots - 1) await sleep(700); // brief pause between strip shots
+      }
+
+      // Combine
+      let final;
+      if (shots === 1) {
+        final = useFrame ? applyFrame(captures[0], todayCaption()) : captures[0];
+      } else {
+        const stacked = stackVertical(captures, 24);
+        final = useFrame ? applyFrame(stacked, todayCaption()) : stacked;
+      }
+
+      const blob = await canvasToBlob(final, 'image/jpeg', 0.92);
+      lastCapturedBlob = blob;
+      lastCapturedThumb = await makeThumbnail(blob, 320);
+
+      // Show review
+      const img = document.getElementById('reviewImg');
+      img.src = URL.createObjectURL(blob);
+      document.getElementById('review').classList.add('visible');
+
+      // Auto-save in 8s
+      autoSaveTimer = setTimeout(() => doSave(), 8000);
+    }
+
+    document.getElementById('shutter').addEventListener('click', doCapture);
+
+    // ---------- Save / Discard ----------
+    async function doSave() {
+      clearTimeout(autoSaveTimer);
+      const saveBtn = document.getElementById('saveBtn');
+      saveBtn.disabled = true;
+      saveBtn.textContent = '… Saving';
+
+      const id = crypto.randomUUID();
+      const photo = {
+        id,
+        createdAt: Date.now(),
+        blob: lastCapturedBlob,
+        thumbDataUrl: lastCapturedThumb,
+        cloudUrl: null,
+        uploadState: 'pending',
+        deleted: false,
+        style: photoStyle,
+        framed: useFrame
+      };
+      await Photos.save(photo);
+
+      // Kick off upload — don't block navigation but pass control to view.html which polls.
+      uploadInBackground(id);
+
+      goView(id);
+    }
+
+    function uploadInBackground(id) {
+      retryUpload(id).catch(err => console.error('Upload failed', err));
+    }
+
+    function doDiscard() {
+      clearTimeout(autoSaveTimer);
+      const img = document.getElementById('reviewImg');
+      if (img.src.startsWith('blob:')) URL.revokeObjectURL(img.src);
+      lastCapturedBlob = null;
+      lastCapturedThumb = null;
+      document.getElementById('review').classList.remove('visible');
+      busy = false;
+      document.getElementById('shutter').disabled = false;
+      document.getElementById('saveBtn').disabled = false;
+      document.getElementById('saveBtn').textContent = '✓ Save';
+    }
+
+    document.getElementById('saveBtn').addEventListener('click', doSave);
+    document.getElementById('discardBtn').addEventListener('click', doDiscard);
+
+    // ---------- Bootstrap ----------
+    startCamera();
+    requestWakeLock();
+
+    window.addEventListener('beforeunload', () => {
+      if (stream) stream.getTracks().forEach(t => t.stop());
+    });
+  </script>
+</body>
+</html>
